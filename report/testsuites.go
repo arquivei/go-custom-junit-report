@@ -1,60 +1,65 @@
 package report
 
 import (
+	"bytes"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"os"
+	"slices"
+	"sync"
 	"time"
 )
 
-// TestSuites maps to a testsuites tag which represents a set of test suites. It
-// has the following fields:
-// ID: optional ID. Maps to the id attribute. The attribute is omitted if empty.
-// Name: optional name. Maps to the name attribute. The attribute is omitted if
-// empty.
-// Tests: total amount of test cases. Maps to the tests attribute. This field is
-// calculated automatically by Testsuites.MakeReport().
-// Failures: total amount of failures. Maps to the failures attribute. This
-// field is calculated automatically by Testsuites.MakeReport().
-// Errors: total amount of errors. Maps to the errors attribute. This field is
-// calculated automatically by Testsuites.MakeReport().
-// Time: optional duration of the test. Maps to the time attribute. Omitted if
-// empty.
-// TestSuites: test suites. Each element maps to its own testsuite tag.
+// TestSuites maps to the testsuites tag, the root of the report. Its fields
+// are:
+//
+//   - ID: optional ID, written to the id attribute.
+//   - Name: optional name, written to the name attribute.
+//   - Time: optional duration of the whole run, written to the time attribute
+//     in seconds. When it is left at zero, the report uses the sum of the suite
+//     times.
+//   - Tests, Failures, Errors, Skipped: totals over all suites. They are
+//     calculated when the report is written.
+//   - TestSuites: test suites, each written to its own testsuite tag.
+//
+// The methods of TestSuites are safe for concurrent use, and can run while
+// other goroutines add test cases and failures through the methods of
+// TestSuite and TestCase. Reading or writing the fields directly is not safe.
 type TestSuites struct {
-	XMLName    xml.Name      `xml:"testsuites"`
-	ID         string        `xml:"id,attr,omitempty"`
-	Name       string        `xml:"name,attr,omitempty"`
-	Tests      int           `xml:"tests,attr"`
-	Failures   int           `xml:"failures,attr"`
-	Errors     int           `xml:"errors,attr"`
-	Time       time.Duration `xml:"time,attr,omitempty"`
-	TestSuites []*TestSuite  `xml:"testsuite,omitempty"`
+	ID         string
+	Name       string
+	Tests      int
+	Failures   int
+	Errors     int
+	Skipped    int
+	Time       time.Duration
+	TestSuites []*TestSuite
+
+	mu sync.Mutex
+	// resolvedTime plays the same role as in TestSuite.
+	resolvedTime time.Duration
 }
 
-// NewTestSuites creates a new TestSuites with the given id and name
+// NewTestSuites creates a new TestSuites with the given id and name.
 func NewTestSuites(id string, name string) *TestSuites {
 	return &TestSuites{
-		ID:       id,
-		Name:     name,
-		Tests:    0,
-		Failures: 0,
-		Errors:   0,
+		ID:   id,
+		Name: name,
 	}
 }
 
-// NewAnonymousTestSuites returns an empty TestSuites
+// NewAnonymousTestSuites returns an empty TestSuites.
 func NewAnonymousTestSuites() *TestSuites {
-	return &TestSuites{
-		Tests:    0,
-		Failures: 0,
-		Errors:   0,
-	}
+	return &TestSuites{}
 }
 
-// AddTestSuite add a TestSuite to the TestSuites. If the test suite has an ID,
-// it must be unique within the suites. If it isn't an error is returned.
+// AddTestSuite adds a TestSuite. If the test suite has an ID, it must be unique
+// within the suites, otherwise an error is returned.
 func (suites *TestSuites) AddTestSuite(suite *TestSuite) error {
+	suites.mu.Lock()
+	defer suites.mu.Unlock()
+
 	if len(suite.ID) > 0 {
 		for _, s := range suites.TestSuites {
 			if s.ID == suite.ID {
@@ -71,74 +76,82 @@ func (suites *TestSuites) AddTestSuite(suite *TestSuite) error {
 	return nil
 }
 
-// MakeReport generates the report XML as a slice of bytes. It is useful for any
-// output other than generating a file. For saving the report as a file you
-// should use SaveReport instead. All values are automatically calculated when
-// calling this method.
-func (suites *TestSuites) MakeReport() ([]byte, error) {
-	suites.resolve()
-	content, err := xml.MarshalIndent(suites, "", "    ")
-
-	if err != nil {
-		return []byte{}, err
+// RemoveTestSuite removes the suite with the given id, if there is one. It does
+// nothing when id is empty.
+func (suites *TestSuites) RemoveTestSuite(id string) {
+	if id == "" {
+		return
 	}
 
-	return []byte(xml.Header + string(content)), nil
+	suites.mu.Lock()
+	defer suites.mu.Unlock()
+
+	suites.TestSuites = slices.DeleteFunc(suites.TestSuites, func(s *TestSuite) bool {
+		return s.ID == id
+	})
 }
 
-// SaveReport saves the report XMl in the given file name with the 644
-// permission settings. All values are automatically calculated when calling
-// this method.
-func (suites *TestSuites) SaveReport(filename string) error {
-	content, err := suites.MakeReport()
+// WriteTo writes the report XML to w and returns the number of bytes written.
+// It calculates the totals (tests, failures, errors, skipped and time) first.
+// It implements io.WriterTo.
+func (suites *TestSuites) WriteTo(w io.Writer) (int64, error) {
+	cw := &countingWriter{w: w}
+
+	if _, err := io.WriteString(cw, xml.Header); err != nil {
+		return cw.n, err
+	}
+
+	enc := xml.NewEncoder(cw)
+	enc.Indent("", "    ")
+	if err := enc.Encode(suites); err != nil {
+		return cw.n, err
+	}
+
+	_, err := io.WriteString(cw, "\n")
+	return cw.n, err
+}
+
+// MarshalXML implements xml.Marshaler, so that a TestSuites can also be passed
+// to xml.Marshal. It calculates the totals first.
+func (suites *TestSuites) MarshalXML(enc *xml.Encoder, start xml.StartElement) error {
+	return enc.Encode(suites.resolve())
+}
+
+// MakeReport returns the report XML. Use it when the report goes somewhere
+// other than a file or an io.Writer.
+func (suites *TestSuites) MakeReport() ([]byte, error) {
+	var buf bytes.Buffer
+	if _, err := suites.WriteTo(&buf); err != nil {
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
+}
+
+// SaveReport writes the report XML to the named file, creating it with
+// permission 0644 or truncating it if it exists.
+func (suites *TestSuites) SaveReport(filename string) (err error) {
+	f, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}
-
-	return os.WriteFile(filename, content, 0644)
-}
-
-// RemoveTestSuite removes a suite with the given id if it exists.
-func (suites *TestSuites) RemoveTestSuite(id string) {
-	for i, suite := range suites.TestSuites {
-		if suite.ID == id {
-			suites.TestSuites = append(suites.TestSuites[:i], suites.TestSuites[i+1:]...)
-			return
+	defer func() {
+		if cerr := f.Close(); err == nil {
+			err = cerr
 		}
-	}
+	}()
+
+	_, err = suites.WriteTo(f)
+	return err
 }
 
-// resolve calculates all the automatically calculated values (total time,
-// amount of tests, errors, etc.). This method resets the values before each
-// calculation so it is safe to call it multiple times.
-func (suites *TestSuites) resolve() {
-	suites.reset()
-	for _, suite := range suites.TestSuites {
-		for _, testCase := range suite.TestCases {
-			suite.Tests++
-			suite.Failures += len(testCase.Failures)
-			suite.Errors += len(testCase.Errors)
-			suite.Time += testCase.Time
-		}
-
-		suites.Tests += suite.Tests
-		suites.Failures += suite.Failures
-		suites.Errors += suite.Errors
-		suites.Time += suite.Time
-	}
+type countingWriter struct {
+	w io.Writer
+	n int64
 }
 
-// reset sets all automatically calculated values to 0
-func (suites *TestSuites) reset() {
-	for _, suite := range suites.TestSuites {
-		suite.Tests = 0
-		suite.Failures = 0
-		suite.Errors = 0
-		suite.Time = 0
-	}
-
-	suites.Tests = 0
-	suites.Failures = 0
-	suites.Errors = 0
-	suites.Time = 0
+func (cw *countingWriter) Write(p []byte) (int, error) {
+	n, err := cw.w.Write(p)
+	cw.n += int64(n)
+	return n, err
 }

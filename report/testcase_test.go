@@ -1,7 +1,9 @@
 package report
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -130,4 +132,55 @@ func TestEnd(t *testing.T) {
 	actual.End()
 
 	assert.NotNil(t, actual.Time)
+}
+
+func TestEnd_WithoutStartDoesNothing(t *testing.T) {
+	actual := NewAnonymousTestCase()
+	actual.End()
+
+	assert.Zero(t, actual.Time)
+}
+
+func TestEnd_MeasuresDuration(t *testing.T) {
+	actual := NewAnonymousTestCase()
+	actual.Start()
+	time.Sleep(time.Millisecond)
+	actual.End()
+
+	assert.GreaterOrEqual(t, actual.Time, time.Millisecond)
+	assert.Less(t, actual.Time, time.Minute)
+}
+
+func TestSkip(t *testing.T) {
+	actual := NewAnonymousTestCase()
+	actual.Skip("reason")
+
+	assert.Equal(t, &Skipped{Message: "reason"}, actual.Skipped)
+}
+
+func TestSetters(t *testing.T) {
+	actual := NewAnonymousTestCase()
+	actual.SetSystemOut("out")
+	actual.SetSystemErr("err")
+	actual.SetLocation("file.go", 7)
+
+	assert.Equal(t, "out", actual.SystemOut)
+	assert.Equal(t, "err", actual.SystemErr)
+	assert.Equal(t, "file.go", actual.File)
+	assert.Equal(t, 7, actual.Line)
+}
+
+func TestAddFailureFrom(t *testing.T) {
+	actual := NewAnonymousTestCase()
+	actual.AddFailureFrom(nil)
+	actual.AddErrorFrom(nil)
+	actual.AddFailure(nil)
+	actual.AddError(nil)
+	assert.Empty(t, actual.Failures)
+	assert.Empty(t, actual.Errors)
+
+	actual.AddFailureFrom(errors.New("f"))
+	actual.AddErrorFrom(errors.New("e"))
+	assert.Len(t, actual.Failures, 1)
+	assert.Len(t, actual.Errors, 1)
 }
