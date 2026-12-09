@@ -1,17 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuites id="testsuites#1" name="test_report" tests="4" failures="3" errors="3">
-    <testsuite id="testsuite#1" name="suite 1" tests="2" failures="3" errors="3">
-        <testcase id="case#1" name="case 1" classname="report.TestMakeReport"></testcase>
-        <testcase id="case#2" name="case 2" classname="report.TestMakeReport">
-            <failure message="msg1" type="type_fail">test failure 1</failure>
-            <failure message="msg2" type="type_fail">test failure 2</failure>
-            <failure message="msg3" type="type_fail">test failure 3</failure>
-            <error message="msg4" type="type_err">test error 1</error>
-            <error message="msg5" type="type_err">test error 2</error>
-            <error message="msg6" type="type_err">test error 3</error>
+<testsuites id="testsuites#1" name="test_report" tests="6" failures="1" errors="1" skipped="1" time="1.750">
+    <testsuite id="testsuite#1" name="suite 1" tests="4" failures="1" errors="1" skipped="1" time="1.750" timestamp="2026-01-02T03:04:05" hostname="ci-runner">
+        <properties>
+            <property name="env" value="staging"></property>
+        </properties>
+        <testcase id="case#1" name="case 1" classname="report.TestMakeReport" time="1.500">
+            <system-out>all good</system-out>
+        </testcase>
+        <testcase id="case#2" name="case 2" classname="report.TestMakeReport" file="report/testsuites_test.go" line="42" time="0.250">
+            <failure message="msg1; msg2" type="type_fail">test failure 1&#xA;&#xA;test failure 2</failure>
+        </testcase>
+        <testcase id="case#3" name="case 3" classname="report.TestMakeReport">
+            <error message="msg3" type="type_err">test error 1</error>
+            <system-err>stack &lt;trace&gt; &amp; more</system-err>
+        </testcase>
+        <testcase id="case#4" name="case 4" classname="report.TestMakeReport">
+            <skipped message="not on this platform"></skipped>
         </testcase>
     </testsuite>
-    <testsuite tests="2" failures="0" errors="0">
+    <testsuite tests="2" failures="0" errors="0" skipped="0">
         <testcase></testcase>
         <testcase></testcase>
     </testsuite>

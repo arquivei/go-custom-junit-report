@@ -27,3 +27,11 @@ func TestNewAnonymousError(t *testing.T) {
 
 	assert.Equal(t, expected, actual)
 }
+
+func TestNewErrorFrom(t *testing.T) {
+	assert.Nil(t, NewErrorFrom(nil))
+
+	actual := NewErrorFrom(customErr{})
+
+	assert.Equal(t, &Error{Message: "custom", Type: "report.customErr", Content: "custom"}, actual)
+}

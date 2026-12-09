@@ -2,6 +2,7 @@ package report
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -71,4 +72,31 @@ func TestRemoveTestCase(t *testing.T) {
 	actual.RemoveTestCase("1")
 
 	assert.Equal(t, 1, len(actual.TestCases))
+}
+
+func TestRemoveTestCase_EmptyIDDoesNothing(t *testing.T) {
+	actual := NewAnonymousTestSuite()
+	assert.NoError(t, actual.AddTestCase(NewAnonymousTestCase()))
+
+	actual.RemoveTestCase("")
+
+	assert.Len(t, actual.TestCases, 1)
+}
+
+func TestAddProperty(t *testing.T) {
+	actual := NewAnonymousTestSuite()
+	actual.AddProperty("env", "staging")
+
+	assert.Equal(t, []Property{{Name: "env", Value: "staging"}}, actual.Properties)
+}
+
+func TestSuiteStartEnd(t *testing.T) {
+	actual := NewAnonymousTestSuite()
+	actual.End()
+	assert.Zero(t, actual.Time, "End without Start does nothing")
+
+	actual.Start()
+	actual.End()
+	assert.False(t, actual.Timestamp.IsZero())
+	assert.Less(t, actual.Time, time.Minute)
 }
